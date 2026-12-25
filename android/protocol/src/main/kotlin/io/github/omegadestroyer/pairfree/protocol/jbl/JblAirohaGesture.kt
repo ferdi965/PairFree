@@ -71,6 +71,23 @@ internal class JblAirohaGesture private constructor(
 
     private val ab1562: Boolean get() = name == AB1562
 
+    /** True once a key map has told which side the agent is on. */
+    var sideKnown: Boolean = false
+        private set
+
+    /**
+     * The Wave Beam 2 does not say which earbud PairFree talks to. In this setup (noise control on the left, playback on
+     * the right) its key map does: a tap through the noise modes, or the borrowed set, is the left one.
+     */
+    private fun sideFrom(map: ByteArray) {
+        val left = map.contentEquals(BORROWED_MAP) || tapsNoise(map)
+        val right = !left && (0 until map.size / ENTRY).any { map[it * ENTRY].toInt() == 0 && map[it * ENTRY + 2].toInt() == 0x53 }
+        if (left || right) {
+            agentRight = right
+            sideKnown = true
+        }
+    }
+
     /** The first command, or null when there is none. */
     fun start(): RacePacket? = advance()?.also { sent += it }
 
@@ -161,6 +178,7 @@ internal class JblAirohaGesture private constructor(
             steps += Step(relay, read) { p ->
                 val data = if (ab1562) p.payload else p.data
                 maps[if (relay) "read.other" else "read.own"] = data.copyOf()
+                if (ab1562 && !relay && data.size % ENTRY == 0) sideFrom(data)
                 // Anything but whole entries is not a key map: stop, so no write is built on it.
                 if (ab1562 && data.size % ENTRY != 0) {
                     // Still read the other earbud's, so the report has both, then stop.
@@ -248,6 +266,7 @@ internal class JblAirohaGesture private constructor(
                 name = AB1562
                 steps += Step(false, { RacePacket(JblRace.KEYMAP_GET) }) { p ->
                     val whole = p.payload.isNotEmpty() && p.payload.size % ENTRY == 0
+                    if (whole) sideFrom(p.payload)
                     if (whole && tapsNoise(p.payload)) steps += Step(false, { RacePacket(JblRace.KEYMAP_SET, BORROWED_MAP) }, ::ok)
                     whole
                 }
