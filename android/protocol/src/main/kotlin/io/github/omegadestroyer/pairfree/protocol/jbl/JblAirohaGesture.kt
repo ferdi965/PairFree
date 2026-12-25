@@ -51,6 +51,8 @@ internal class JblAirohaGesture private constructor(
     private var waiting: Step? = null
     private var pendingId = 0
     private var badMap = false
+    /** The key maps as last sent and read, for the device report. */
+    val maps = linkedMapOf<String, ByteArray>()
     private var partner: ByteArray? = null
 
     /** Every command this flow has sent, which [JblSession.allowed] lets through although some are never sent otherwise. */
@@ -127,9 +129,6 @@ internal class JblAirohaGesture private constructor(
         steps += Step(false, { RacePacket(JblRace.RELAY_DST) }) { p ->
             val d = p.payload
             partner = (0 until d.size - 1 step 2).map { d.copyOfRange(it, it + 2) }.firstOrNull { (it[0].toInt() and 0xFF) == JblRace.PEQ_PARTNER_DST }
-            // The AB1562 does not say which earbud it is, but the other one's destination id does (seen on a Wave Beam 2):
-            // 07 where the other is the left one, 08 where it is the right one.
-            if (ab1562) partner?.let { agentRight = it[1].toInt() == AB1562_PARTNER_LEFT }
             partner != null
         }
     }
@@ -161,6 +160,7 @@ internal class JblAirohaGesture private constructor(
             val read = { if (ab1562) RacePacket(JblRace.KEYMAP_GET) else RacePacket.nvRead(ownKey, JblRace.GESTURE_READ_LENGTH) }
             steps += Step(relay, read) { p ->
                 val data = if (ab1562) p.payload else p.data
+                maps[if (relay) "read.other" else "read.own"] = data.copyOf()
                 // Anything but whole entries is not a key map: stop, so no write is built on it.
                 if (ab1562 && data.size % ENTRY != 0) {
                     // Still read the other earbud's, so the report has both, then stop.
@@ -190,7 +190,11 @@ internal class JblAirohaGesture private constructor(
         if (earbuds) findPartner()
         for (relay in if (earbuds) listOf(false, true) else listOf(false)) {
             if (ab1562) {
-                steps += Step(relay, { RacePacket(JblRace.KEYMAP_SET, encode(name, keyId ?: variant.keyId, all, agentRight, relay, peer = false, tables)) }, ::ok)
+                steps += Step(relay, {
+                    val map = encode(name, keyId ?: variant.keyId, all, agentRight, relay, peer = false, tables)
+                    maps[if (relay) "sent.other" else "sent.own"] = map
+                    RacePacket(JblRace.KEYMAP_SET, map)
+                }, ::ok)
                 continue
             }
             steps += Step(relay, { nvWrite(ownKey, encode(name, keyId ?: variant.keyId, all, agentRight, relay, peer = false, tables)) }, ::ok)
@@ -213,7 +217,6 @@ internal class JblAirohaGesture private constructor(
         const val PLAIN = "plain"
         const val AB1562 = "ab1562"
         private const val ENTRY = 8
-        const val AB1562_PARTNER_LEFT = 7
 
         /** The variant JBL's app picks by chip, as AirohaConnector sets the chip type (the NVDM version above 1 makes an AB1568 a v3). */
         fun variantOf(chip: RaceChip, nvdmVersion: Int?): String = when (chip) {

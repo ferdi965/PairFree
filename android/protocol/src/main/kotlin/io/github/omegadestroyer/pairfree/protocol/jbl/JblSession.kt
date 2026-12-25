@@ -137,7 +137,7 @@ public class JblSession(initial: JblModel) {
     private var partnerDst: ByteArray? = null
     private var partnerAsked = false
     private var singleDone = false
-    private var gestureReplies = 0
+    private var gestureWritten = false
     private var agentRight = false
 
     /** The reads on opening the channel. */
@@ -1258,17 +1258,12 @@ public class JblSession(initial: JblModel) {
             val before = partnerDst
             partnerDst = partnerOf(p.payload)
             partnerAsked = true
-            if (chip == RaceChip.AB1562) partnerDst?.let { agentRight = it[1].toInt() == JblAirohaGesture.AB1562_PARTNER_LEFT }
             // A destination that is new or has changed: the other earbud's battery is read through it at once.
             if (chip == RaceChip.AB1562 && !before.contentEquals(partnerDst)) batteryRelay()?.let { outbox += it }
             if (chip == RaceChip.AB1562 && model.form != Form.HEADPHONES) {
                 if (before != null && partnerDst == null) partnerLeft()
                 if (before == null && partnerDst != null) retryGestureRead()
             }
-        }
-        // For the device report: what the earbuds answer while their key maps are read or written.
-        if (gestureFlow != null && gestureReplies < GESTURE_REPLIES) {
-            _replies["race.gesture.${gestureReplies++}.${p.id.toString(16)}.type${p.type.toString(16)}"] = p.payload.copyOf()
         }
         if (p.id == JblRace.RELAY && relayedBattery(p)) return
         // The case's pages as Harman's own `A4` reply, kept apart for the device report (the case's address blanked): which pages the case lists beyond the 17 of the 0081 struct (issue #1).
@@ -1290,6 +1285,7 @@ public class JblSession(initial: JblModel) {
             if (!flow.receive(p) { outbox += it }) return@let
             // The read's own question of which earbud PairFree talks to answers the session's too.
             if (p.id == JblRace.AGENT_CHANNEL) agentRight = flow.agentRight
+            flow.maps.forEach { (k, v) -> _replies["race.keymap.$k"] = v }
             if (flow.done) {
                 airohaGestures += flow.gestures
                 gestureVariant = flow.name
@@ -1298,6 +1294,11 @@ public class JblSession(initial: JblModel) {
             }
             if (flow.done || flow.failed) {
                 gestureFlow = null
+                // After a free write, read the maps back, so the rows show what the earbuds really hold.
+                if (gestureWritten) {
+                    gestureWritten = false
+                    gestureReadDue = true
+                }
                 // A new assistant's holds are in: its own write follows (JBL's page writes the gestures first).
                 val pending = pendingAssistant
                 pendingAssistant = null
@@ -1498,8 +1499,11 @@ public class JblSession(initial: JblModel) {
         if (gestureFlow != null || assistantFlow != null || airohaEq?.let { !it.done && !it.failed } == true) return null
         abandonEqRead()
         if (option == FREE_NOISE) airohaGestures[id]?.takeIf { it in NOISE_CYCLES }?.let { action = it }
-        val flow = JblAirohaGesture.write(variant, model.form != Form.HEADPHONES, agentRight, airohaGestures, gestureKeyId, listOf(id to action))
+        // Every gesture, each side in the order the presets (which work) write them: tap, double tap, hold, triple tap.
+        val all = FREE_WRITE_ORDER.map { it to if (it == id) action else airohaGestures[it] ?: 0 }
+        val flow = JblAirohaGesture.write(variant, model.form != Form.HEADPHONES, agentRight, airohaGestures, gestureKeyId, all)
         gestureFlow = flow
+        gestureWritten = true
         airohaGestures[id] = action
         return listOfNotNull(flow.start())
     }
@@ -1784,12 +1788,12 @@ public class JblSession(initial: JblModel) {
         private const val UI4_PAGE = "ui4"
         private const val P5_PREFIX = "jbl_p5_"
         private const val FREE_PREFIX = "jbl_free_"
-        private const val GESTURE_REPLIES = 40
         private const val FREE_NOISE = "ambientSound"
         private val FREE_GESTURES = listOf(1, 3, 7, 49, 2, 4, 8, 50)
+        private val FREE_WRITE_ORDER = listOf(1, 3, 49, 7, 2, 4, 50, 8)
         private val NOISE_CYCLES = setOf(0x0B, 0x0C, 0x0D, 0x09)
         private val FREE_ACTIONS = linkedMapOf(
-            "playPause" to 0x08, FREE_NOISE to 0x0B, "nextTrack" to 0x05, "previousTrack" to 0x06, "talkThruOnOff" to 0x04,
+            "playPause" to 0x08, FREE_NOISE to 0x09, "nextTrack" to 0x05, "previousTrack" to 0x06, "talkThruOnOff" to 0x04,
             "volumeUp" to 0x01, "volumeDown" to 0x02, "activateNativeVoiceAssistant" to 0xA1, "none" to 0x00,
         )
         private const val P5_AMBIENT = "ambientSound"
