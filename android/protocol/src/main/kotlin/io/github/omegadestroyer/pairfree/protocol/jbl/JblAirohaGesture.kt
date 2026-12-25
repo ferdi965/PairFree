@@ -127,6 +127,9 @@ internal class JblAirohaGesture private constructor(
         steps += Step(false, { RacePacket(JblRace.RELAY_DST) }) { p ->
             val d = p.payload
             partner = (0 until d.size - 1 step 2).map { d.copyOfRange(it, it + 2) }.firstOrNull { (it[0].toInt() and 0xFF) == JblRace.PEQ_PARTNER_DST }
+            // The AB1562 does not say which earbud it is, but the other one's destination id does (seen on a Wave Beam 2):
+            // 07 where the other is the left one, 08 where it is the right one.
+            if (ab1562) partner?.let { agentRight = it[1].toInt() == AB1562_PARTNER_LEFT }
             partner != null
         }
     }
@@ -210,6 +213,7 @@ internal class JblAirohaGesture private constructor(
         const val PLAIN = "plain"
         const val AB1562 = "ab1562"
         private const val ENTRY = 8
+        const val AB1562_PARTNER_LEFT = 7
 
         /** The variant JBL's app picks by chip, as AirohaConnector sets the chip type (the NVDM version above 1 makes an AB1568 a v3). */
         fun variantOf(chip: RaceChip, nvdmVersion: Int?): String = when (chip) {

@@ -1258,6 +1258,7 @@ public class JblSession(initial: JblModel) {
             val before = partnerDst
             partnerDst = partnerOf(p.payload)
             partnerAsked = true
+            if (chip == RaceChip.AB1562) partnerDst?.let { agentRight = it[1].toInt() == JblAirohaGesture.AB1562_PARTNER_LEFT }
             // A destination that is new or has changed: the other earbud's battery is read through it at once.
             if (chip == RaceChip.AB1562 && !before.contentEquals(partnerDst)) batteryRelay()?.let { outbox += it }
             if (chip == RaceChip.AB1562 && model.form != Form.HEADPHONES) {
