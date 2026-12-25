@@ -50,6 +50,7 @@ internal class JblAirohaGesture private constructor(
     private val steps = ArrayDeque<Step>()
     private var waiting: Step? = null
     private var pendingId = 0
+    private var badMap = false
     private var partner: ByteArray? = null
 
     /** Every command this flow has sent, which [JblSession.allowed] lets through although some are never sent otherwise. */
@@ -80,6 +81,8 @@ internal class JblAirohaGesture private constructor(
             if (p.type == JblRace.TYPE_COMMAND || p.type == JblRace.TYPE_COMMAND_NO_RESPONSE || p.id != pendingId) return false
             p
         }
+        // The AB1562 answers its key map read twice: a bare acknowledgement, then the map in an indication.
+        if (ab1562 && answer.id == JblRace.KEYMAP_GET && answer.type == JblRace.TYPE_RESPONSE && answer.payload.size == 1 && answer.payload[0].toInt() == 0) return true
         waiting = null
         if (!step.answer(answer)) {
             failed = true
@@ -157,11 +160,13 @@ internal class JblAirohaGesture private constructor(
                 val data = if (ab1562) p.payload else p.data
                 // Anything but whole entries is not a key map: stop, so no write is built on it.
                 if (ab1562 && data.size % ENTRY != 0) {
-                    false
+                    // Still read the other earbud's, so the report has both, then stop.
+                    badMap = true
+                    steps.isNotEmpty()
                 } else {
                     gestures += decode(name, data, agentRight, relay, tables)
                     if (variant.keyIdFromRead && data.size >= ENTRY) keyId = data[data.size - ENTRY + 1].toInt() and 0xFF
-                    true
+                    !(badMap && steps.isEmpty())
                 }
             }
         }
