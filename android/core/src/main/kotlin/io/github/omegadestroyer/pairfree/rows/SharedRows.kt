@@ -362,7 +362,6 @@ object SharedRows {
             "touch_case" to "setting_group_touch_case",
             "touch_default" to "touch_controls",
             "touch_dial" to "setting_group_touch_dial",
-            "touch_free" to "setting_group_touch",
             "touch_left" to "setting_group_touch_left",
             "touch_right" to "setting_group_touch_right",
             "touch_sensitivity" to "setting_group_touch_sensitivity",

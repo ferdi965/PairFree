@@ -137,7 +137,10 @@ public class JblSession(initial: JblModel) {
     private var partnerDst: ByteArray? = null
     private var partnerAsked = false
     private var singleDone = false
-    private var gestureWritten = false
+    private var singleFlow: JblAirohaGesture? = null
+    /** The key map the lone earbud had before it was given playback, until it is written back. */
+    private var mapBeforeSingle: ByteArray? = null
+    private var singleSwapped = false
     private var agentRight = false
 
     /** The reads on opening the channel. */
@@ -454,6 +457,7 @@ public class JblSession(initial: JblModel) {
             is RacePacket -> {
                 race(frame)
                 offWhenSingle()
+                swapWhenSingle()
             }
             is JblRaw -> eqPart(frame.data)
         }
@@ -745,7 +749,6 @@ public class JblSession(initial: JblModel) {
             group("other", SettingTab.DEVICE, otherRows()),
             group("assistant", SettingTab.DEVICE, assistantRows()),
             group("find", SettingTab.DEVICE, extras.findRows()),
-            group("touch_free", SettingTab.CONTROLS, freeGestureRows()),
             group("touch_left", SettingTab.CONTROLS, if (model.airohaGestures != null) airohaTouchRows("left") else extras.touchRows("left")),
             group("touch_right", SettingTab.CONTROLS, if (model.airohaGestures != null) airohaTouchRows("right") else extras.touchRows("right")),
             group("touch_buttons", SettingTab.CONTROLS, p5Rows() + extras.ui4HeadphoneRows()),
@@ -820,7 +823,6 @@ public class JblSession(initial: JblModel) {
         val setting = groups.flatMap { it.settings }.firstOrNull { it.key == change.key } ?: return null
         if (change is SettingChange.Choice && setting is Setting.Choice && change.option !in setting.options) return null
         if (change is SettingChange.Choice && change.key.startsWith(P5_PREFIX)) return p5Change(change.key, change.option)
-        if (change is SettingChange.Choice && change.key.startsWith(FREE_PREFIX)) return freeGestureChange(change.key, change.option)
         if (change is SettingChange.Choice && model.airohaGestures != null) {
             AIROHA_TOUCH_KEYS.entries.firstOrNull { it.value == change.key }?.let { return airohaTouch(it.key, change.option) }
         }
@@ -1286,6 +1288,16 @@ public class JblSession(initial: JblModel) {
             // The read's own question of which earbud PairFree talks to answers the session's too.
             if (p.id == JblRace.AGENT_CHANNEL) agentRight = flow.agentRight
             flow.maps.forEach { (k, v) -> _replies["race.keymap.$k"] = v }
+            if (flow === singleFlow) {
+                if (flow.done || flow.failed) {
+                    gestureFlow = null
+                    singleFlow = null
+                    // With both in again, the rows are read afresh.
+                    if (partnerDst != null && model.airohaGestures != null) gestureReadDue = true
+                    startReads()
+                }
+                return
+            }
             if (flow.done) {
                 airohaGestures += flow.gestures
                 gestureVariant = flow.name
@@ -1294,11 +1306,6 @@ public class JblSession(initial: JblModel) {
             }
             if (flow.done || flow.failed) {
                 gestureFlow = null
-                // After a free write, read the maps back, so the rows show what the earbuds really hold.
-                if (gestureWritten) {
-                    gestureWritten = false
-                    gestureReadDue = true
-                }
                 // A new assistant's holds are in: its own write follows (JBL's page writes the gestures first).
                 val pending = pendingAssistant
                 pendingAssistant = null
@@ -1481,31 +1488,31 @@ public class JblSession(initial: JblModel) {
         return listOf(JblP4Packet.set(g.feature to byteArrayOf(value.toByte())))
     }
 
-    /** Every single gesture on its own (not on JBL's page): one row each, on the AB1562 earbuds with the newer gesture card. */
-    private fun freeGestureRows(): List<Setting> {
-        if (model.airohaGestures != UI4_PAGE || gestureVariant != JblAirohaGesture.AB1562) return emptyList()
-        return FREE_GESTURES.filter { it in airohaGestures }.map { id ->
-            val action = airohaGestures[id] ?: 0
-            val now = if (action in NOISE_CYCLES) FREE_NOISE else FREE_ACTIONS.entries.firstOrNull { it.value == action }?.key ?: TOUCH_OTHER
-            Setting.Choice(FREE_PREFIX + id, now, FREE_ACTIONS.keys.toList())
+    /**
+     * With one earbud in use it controls playback, whichever it is; when the other is back it gets its own controls again.
+     * No need to know left from right: the earbud PairFree talks to is the one that stayed.
+     */
+    private fun swapWhenSingle() {
+        if (chip != RaceChip.AB1562 || model.form == Form.HEADPHONES || model.airohaGestures == null || !partnerAsked) return
+        // An equalizer read under way does not hold this up: it is abandoned below, as for any write.
+        if (gestureFlow != null || assistantFlow != null) return
+        val before = mapBeforeSingle
+        val flow = when {
+            partnerDst == null && !singleSwapped -> {
+                singleSwapped = true
+                JblAirohaGesture.playbackForNow { mapBeforeSingle = it }
+            }
+            partnerDst != null && singleSwapped -> {
+                singleSwapped = false
+                mapBeforeSingle = null
+                before?.let { JblAirohaGesture.putBack(it) } ?: return
+            }
+            else -> return
         }
-    }
-
-    /** One gesture set to [option]; the write keeps every other gesture as the last read found it. */
-    private fun freeGestureChange(key: String, option: String): List<JblFrame>? {
-        val id = key.removePrefix(FREE_PREFIX).toIntOrNull() ?: return null
-        var action = FREE_ACTIONS[option] ?: return null
-        val variant = gestureVariant ?: return null
-        if (gestureFlow != null || assistantFlow != null || airohaEq?.let { !it.done && !it.failed } == true) return null
         abandonEqRead()
-        if (option == FREE_NOISE) airohaGestures[id]?.takeIf { it in NOISE_CYCLES }?.let { action = it }
-        // Every gesture, each side in the order the presets (which work) write them: tap, double tap, hold, triple tap.
-        val all = FREE_WRITE_ORDER.map { it to if (it == id) action else airohaGestures[it] ?: 0 }
-        val flow = JblAirohaGesture.write(variant, model.form != Form.HEADPHONES, agentRight, airohaGestures, gestureKeyId, all)
+        singleFlow = flow
         gestureFlow = flow
-        gestureWritten = true
-        airohaGestures[id] = action
-        return listOfNotNull(flow.start())
+        flow.start()?.let { outbox += it }
     }
 
     /**
@@ -1787,15 +1794,6 @@ public class JblSession(initial: JblModel) {
         private const val SETTINGS_PAGE = "settings"
         private const val UI4_PAGE = "ui4"
         private const val P5_PREFIX = "jbl_p5_"
-        private const val FREE_PREFIX = "jbl_free_"
-        private const val FREE_NOISE = "ambientSound"
-        private val FREE_GESTURES = listOf(1, 3, 7, 49, 2, 4, 8, 50)
-        private val FREE_WRITE_ORDER = listOf(1, 3, 49, 7, 2, 4, 50, 8)
-        private val NOISE_CYCLES = setOf(0x0B, 0x0C, 0x0D, 0x09)
-        private val FREE_ACTIONS = linkedMapOf(
-            "playPause" to 0x08, FREE_NOISE to 0x09, "nextTrack" to 0x05, "previousTrack" to 0x06, "talkThruOnOff" to 0x04,
-            "volumeUp" to 0x01, "volumeDown" to 0x02, "activateNativeVoiceAssistant" to 0xA1, "none" to 0x00,
-        )
         private const val P5_AMBIENT = "ambientSound"
         // The noise control cycles common_gesture_config.json lists (supportAscList): ANC and Ambient Aware, ANC and off,
         // Ambient Aware and off, all three.

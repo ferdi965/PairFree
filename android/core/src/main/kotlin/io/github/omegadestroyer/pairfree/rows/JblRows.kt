@@ -5,14 +5,6 @@ package io.github.omegadestroyer.pairfree.rows
 object JblRows {
     val data = RowData(
         titles = mapOf(
-            "jbl_free_1" to "setting_jbl_place_gesture(@setting_jbl_place_left,@setting_jbl_gesture_tap)",
-            "jbl_free_3" to "setting_jbl_place_gesture(@setting_jbl_place_left,@setting_jbl_gesture_double_tap)",
-            "jbl_free_7" to "setting_jbl_place_gesture(@setting_jbl_place_left,@setting_jbl_gesture_triple_tap)",
-            "jbl_free_49" to "setting_jbl_place_gesture(@setting_jbl_place_left,@setting_jbl_gesture_press_hold)",
-            "jbl_free_2" to "setting_jbl_place_gesture(@setting_jbl_place_right,@setting_jbl_gesture_tap)",
-            "jbl_free_4" to "setting_jbl_place_gesture(@setting_jbl_place_right,@setting_jbl_gesture_double_tap)",
-            "jbl_free_8" to "setting_jbl_place_gesture(@setting_jbl_place_right,@setting_jbl_gesture_triple_tap)",
-            "jbl_free_50" to "setting_jbl_place_gesture(@setting_jbl_place_right,@setting_jbl_gesture_press_hold)",
             "jbl_aa_level" to "setting_jbl_aa_level",
             "jbl_adaptive_anc" to "setting_jbl_adaptive_anc",
             "jbl_anc_level" to "setting_jbl_anc_level",
@@ -461,7 +453,6 @@ object JblRows {
             "jbl_voice_aware" to "t_jbl_voice_aware",
         ),
         optionPrefixes = mapOf(
-            "jbl_free_" to "t_jbl_p5_",
             "jbl_p5_" to "t_jbl_p5_",
         ),
         levels = mapOf(

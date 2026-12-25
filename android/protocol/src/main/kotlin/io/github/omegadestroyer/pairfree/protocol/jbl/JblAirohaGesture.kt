@@ -216,6 +216,31 @@ internal class JblAirohaGesture private constructor(
         const val AB1568 = "1568"
         const val PLAIN = "plain"
         const val AB1562 = "ab1562"
+
+        /** Play/pause, next, previous and the assistant: the bytes JBL's app itself left on a Wave Beam 2 for its playback set. */
+        private val PLAYBACK_MAP = intArrayOf(
+            0, 0, 0x53, 0, 0, 0, 0, 0, 5, 0, 0x5A, 0, 0, 0, 0, 0, 6, 0, 0x5B, 0, 0, 0, 0, 0, 7, 0, 0x33, 0, 0, 0, 0, 0,
+        ).let { b -> ByteArray(b.size) { b[it].toByte() } }
+
+        /** Reads the lone AB1562 earbud's key map, hands it to [keep], then writes the playback set over it. */
+        fun playbackForNow(keep: (ByteArray) -> Unit): JblAirohaGesture =
+            JblAirohaGesture(null, null, true, false).apply {
+                name = AB1562
+                steps += Step(false, { RacePacket(JblRace.KEYMAP_GET) }) { p ->
+                    val data = p.payload.copyOf()
+                    val whole = data.isNotEmpty() && data.size % ENTRY == 0
+                    if (whole) keep(data)
+                    whole
+                }
+                steps += Step(false, { RacePacket(JblRace.KEYMAP_SET, PLAYBACK_MAP) }, ::ok)
+            }
+
+        /** Writes [map], as [playbackForNow] kept it, back to the same earbud. */
+        fun putBack(map: ByteArray): JblAirohaGesture =
+            JblAirohaGesture(null, null, true, false).apply {
+                name = AB1562
+                steps += Step(false, { RacePacket(JblRace.KEYMAP_SET, map) }, ::ok)
+            }
         private const val ENTRY = 8
 
         /** The variant JBL's app picks by chip, as AirohaConnector sets the chip type (the NVDM version above 1 makes an AB1568 a v3). */
