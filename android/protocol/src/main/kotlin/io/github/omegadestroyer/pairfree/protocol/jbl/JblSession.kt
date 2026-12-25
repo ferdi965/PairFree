@@ -136,10 +136,9 @@ public class JblSession(initial: JblModel) {
     /** The destination of the other earbud ([JblRace.RELAY_DST]'s answer), which the AB1562's relayed battery read needs; null until read or without a partner. */
     private var partnerDst: ByteArray? = null
     private var partnerAsked = false
-    private var singleDone = false
+    private var singleOffs = 0
     private var singleFlow: JblAirohaGesture? = null
-    /** The key map the lone earbud had before it was given playback, until it is written back. */
-    private var mapBeforeSingle: ByteArray? = null
+    private var restores = 0
     private var singleSwapped = false
     private var agentRight = false
 
@@ -456,7 +455,7 @@ public class JblSession(initial: JblModel) {
             is JblPacket -> aa(frame)
             is RacePacket -> {
                 race(frame)
-                offWhenSingle()
+                offWhenSingle(frame)
                 swapWhenSingle()
             }
             is JblRaw -> eqPart(frame.data)
@@ -1309,7 +1308,11 @@ public class JblSession(initial: JblModel) {
                 // A new assistant's holds are in: its own write follows (JBL's page writes the gestures first).
                 val pending = pendingAssistant
                 pendingAssistant = null
-                if (pending != null) outbox += startAssistantWrite(pending) else startReads()
+                if (pending != null) {
+                    outbox += startAssistantWrite(pending)
+                } else if (!flow.done || !putBackBorrowed(flow.maps)) {
+                    startReads()
+                }
             }
             return
         }
@@ -1489,26 +1492,36 @@ public class JblSession(initial: JblModel) {
     }
 
     /**
-     * With one earbud in use it controls playback, whichever it is; when the other is back it gets its own controls again.
-     * No need to know left from right: the earbud PairFree talks to is the one that stayed.
+     * With one earbud in use it controls playback, whichever it is; [putBackBorrowed] undoes that once both are in.
      */
     private fun swapWhenSingle() {
         if (chip != RaceChip.AB1562 || model.form == Form.HEADPHONES || model.airohaGestures == null || !partnerAsked) return
-        // An equalizer read under way does not hold this up: it is abandoned below, as for any write.
-        if (gestureFlow != null || assistantFlow != null) return
-        val before = mapBeforeSingle
-        val flow = when {
-            partnerDst == null && !singleSwapped -> {
-                singleSwapped = true
-                JblAirohaGesture.playbackForNow { mapBeforeSingle = it }
-            }
-            partnerDst != null && singleSwapped -> {
-                singleSwapped = false
-                mapBeforeSingle = null
-                before?.let { JblAirohaGesture.putBack(it) } ?: return
-            }
-            else -> return
+        if (partnerDst != null) {
+            singleSwapped = false
+            return
         }
+        if (singleSwapped || gestureFlow != null || assistantFlow != null) return
+        singleSwapped = true
+        startSingle(JblAirohaGesture.playbackForNow())
+    }
+
+    /** After a read of both key maps: an earbud still carrying the borrowed set gets its own back. */
+    private fun putBackBorrowed(maps: Map<String, ByteArray>): Boolean {
+        val relay = when {
+            maps["read.own"].contentEquals(JblAirohaGesture.BORROWED_MAP) -> false
+            maps["read.other"].contentEquals(JblAirohaGesture.BORROWED_MAP) -> true
+            else -> {
+                restores = 0
+                return false
+            }
+        }
+        if (restores >= 3) return false
+        restores++
+        startSingle(JblAirohaGesture.putBack(relay))
+        return true
+    }
+
+    private fun startSingle(flow: JblAirohaGesture) {
         abandonEqRead()
         singleFlow = flow
         gestureFlow = flow
@@ -1527,8 +1540,9 @@ public class JblSession(initial: JblModel) {
 
     /** The key maps did not come (one earbud was away, or no answer): read them again now that both are there. */
     private fun retryGestureRead() {
-        if (model.airohaGestures == null || gestureVariant != null) return
+        if (model.airohaGestures == null) return
         gestureFlow = null
+        singleFlow = null
         gestureReadDue = true
         startReads()
     }
@@ -1537,15 +1551,16 @@ public class JblSession(initial: JblModel) {
      * Noise control off while only one earbud is in use: once each time the other earbud goes away, so a mode chosen by
      * hand afterwards stays. No relay destination in the last answer means there is no other earbud.
      */
-    private fun offWhenSingle() {
+    private fun offWhenSingle(p: RacePacket) {
         if (chip != RaceChip.AB1562 || model.form == Form.HEADPHONES || !partnerAsked) return
         if (partnerDst != null) {
-            singleDone = false
+            singleOffs = 0
             return
         }
-        if (singleDone || !noiseKnown) return
-        singleDone = true
-        if (mode != null) noise(null)?.let { outbox += it }
+        // Twice, on two rounds: a command sent while the earbuds hand the connection over can get lost.
+        if (singleOffs >= 2 || !noiseKnown || p.id != JblRace.RELAY_DST) return
+        singleOffs++
+        noise(null)?.let { outbox += it }
     }
 
     /** An Airoha model's touch set for one earbud ("left" or "right"), from the page JBL's app gives the model. */

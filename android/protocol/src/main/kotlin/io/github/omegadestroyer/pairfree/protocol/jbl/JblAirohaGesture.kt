@@ -216,32 +216,50 @@ internal class JblAirohaGesture private constructor(
         const val AB1568 = "1568"
         const val PLAIN = "plain"
         const val AB1562 = "ab1562"
+        private const val ENTRY = 8
 
-        /** Play/pause, next, previous and the assistant: the bytes JBL's app itself left on a Wave Beam 2 for its playback set. */
-        private val PLAYBACK_MAP = intArrayOf(
-            0, 0, 0x53, 0, 0, 0, 0, 0, 5, 0, 0x5A, 0, 0, 0, 0, 0, 6, 0, 0x5B, 0, 0, 0, 0, 0, 7, 0, 0x33, 0, 0, 0, 0, 0,
-        ).let { b -> ByteArray(b.size) { b[it].toByte() } }
+        private fun map(vararg entries: Pair<Int, Int>): ByteArray =
+            ByteArray(entries.size * ENTRY).also { out ->
+                entries.forEachIndexed { i, (type, event) ->
+                    out[i * ENTRY] = type.toByte()
+                    out[i * ENTRY + 2] = event.toByte()
+                    out[i * ENTRY + 3] = (event shr 8).toByte()
+                }
+            }
 
-        /** Reads the lone AB1562 earbud's key map, hands it to [keep], then writes the playback set over it. */
-        fun playbackForNow(keep: (ByteArray) -> Unit): JblAirohaGesture =
+        /**
+         * The playback set a lone earbud borrows. The entries are in an order neither JBL's app nor PairFree's sets write,
+         * which marks the earbud: found with both in, it gets [NOISE_MAP] back, however often the connection dropped or the
+         * earbuds changed roles in between.
+         */
+        val BORROWED_MAP: ByteArray = map(5 to 0x5A, 0 to 0x53, 7 to 0x33, 6 to 0x5B)
+
+        /** Noise control as JBL's app left it on a Wave Beam 2: the tap's cycle of all three modes, TalkThru, the assistant. */
+        private val NOISE_MAP = map(0 to 0xF029, 5 to 0x8B, 7 to 0x33)
+
+        /** True where the single tap goes through noise modes (events F025 to F02A). */
+        private fun tapsNoise(data: ByteArray): Boolean = (0 until data.size / ENTRY).any { i ->
+            data[i * ENTRY].toInt() == 0 && data[i * ENTRY + 3] == 0xF0.toByte() && (data[i * ENTRY + 2].toInt() and 0xFF) in 0x25..0x2A
+        }
+
+        /** Reads the lone AB1562 earbud's key map; where it is a noise control one, lends it the playback set. */
+        fun playbackForNow(): JblAirohaGesture =
             JblAirohaGesture(null, null, true, false).apply {
                 name = AB1562
                 steps += Step(false, { RacePacket(JblRace.KEYMAP_GET) }) { p ->
-                    val data = p.payload.copyOf()
-                    val whole = data.isNotEmpty() && data.size % ENTRY == 0
-                    if (whole) keep(data)
+                    val whole = p.payload.isNotEmpty() && p.payload.size % ENTRY == 0
+                    if (whole && tapsNoise(p.payload)) steps += Step(false, { RacePacket(JblRace.KEYMAP_SET, BORROWED_MAP) }, ::ok)
                     whole
                 }
-                steps += Step(false, { RacePacket(JblRace.KEYMAP_SET, PLAYBACK_MAP) }, ::ok)
             }
 
-        /** Writes [map], as [playbackForNow] kept it, back to the same earbud. */
-        fun putBack(map: ByteArray): JblAirohaGesture =
+        /** Gives the marked earbud (with [relay] the other one) its noise control back. */
+        fun putBack(relay: Boolean): JblAirohaGesture =
             JblAirohaGesture(null, null, true, false).apply {
                 name = AB1562
-                steps += Step(false, { RacePacket(JblRace.KEYMAP_SET, map) }, ::ok)
+                if (relay) findPartner()
+                steps += Step(relay, { RacePacket(JblRace.KEYMAP_SET, NOISE_MAP) }, ::ok)
             }
-        private const val ENTRY = 8
 
         /** The variant JBL's app picks by chip, as AirohaConnector sets the chip type (the NVDM version above 1 makes an AB1568 a v3). */
         fun variantOf(chip: RaceChip, nvdmVersion: Int?): String = when (chip) {

@@ -365,7 +365,7 @@ class EarbudsConnection(
 
     companion object {
         /** How often the brands that poll read the battery again. */
-        const val BATTERY_POLL_MS = 30_000L
+        const val BATTERY_POLL_MS = 8_000L
 
         /** The H3 sends the new state about 2 s after a SET (docs/soundpeats/PROTOCOL.md section 11). */
         const val READ_BACK_MS = 3_000L
