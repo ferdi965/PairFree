@@ -135,6 +135,8 @@ public class JblSession(initial: JblModel) {
 
     /** The destination of the other earbud ([JblRace.RELAY_DST]'s answer), which the AB1562's relayed battery read needs; null until read or without a partner. */
     private var partnerDst: ByteArray? = null
+    private var partnerAsked = false
+    private var singleDone = false
     private var agentRight = false
 
     /** The reads on opening the channel. */
@@ -448,7 +450,10 @@ public class JblSession(initial: JblModel) {
         when (frame) {
             is JblP4Packet -> p4(frame)
             is JblPacket -> aa(frame)
-            is RacePacket -> race(frame)
+            is RacePacket -> {
+                race(frame)
+                offWhenSingle()
+            }
             is JblRaw -> eqPart(frame.data)
         }
         refresh()
@@ -739,6 +744,7 @@ public class JblSession(initial: JblModel) {
             group("other", SettingTab.DEVICE, otherRows()),
             group("assistant", SettingTab.DEVICE, assistantRows()),
             group("find", SettingTab.DEVICE, extras.findRows()),
+            group("touch_free", SettingTab.CONTROLS, freeGestureRows()),
             group("touch_left", SettingTab.CONTROLS, if (model.airohaGestures != null) airohaTouchRows("left") else extras.touchRows("left")),
             group("touch_right", SettingTab.CONTROLS, if (model.airohaGestures != null) airohaTouchRows("right") else extras.touchRows("right")),
             group("touch_buttons", SettingTab.CONTROLS, p5Rows() + extras.ui4HeadphoneRows()),
@@ -813,6 +819,7 @@ public class JblSession(initial: JblModel) {
         val setting = groups.flatMap { it.settings }.firstOrNull { it.key == change.key } ?: return null
         if (change is SettingChange.Choice && setting is Setting.Choice && change.option !in setting.options) return null
         if (change is SettingChange.Choice && change.key.startsWith(P5_PREFIX)) return p5Change(change.key, change.option)
+        if (change is SettingChange.Choice && change.key.startsWith(FREE_PREFIX)) return freeGestureChange(change.key, change.option)
         if (change is SettingChange.Choice && model.airohaGestures != null) {
             AIROHA_TOUCH_KEYS.entries.firstOrNull { it.value == change.key }?.let { return airohaTouch(it.key, change.option) }
         }
@@ -1249,6 +1256,7 @@ public class JblSession(initial: JblModel) {
         if (p.id == JblRace.RELAY_DST && p.status == 0) {
             val before = partnerDst
             partnerDst = partnerOf(p.payload)
+            partnerAsked = true
             // A destination that is new or has changed: the other earbud's battery is read through it at once.
             if (chip == RaceChip.AB1562 && !before.contentEquals(partnerDst)) batteryRelay()?.let { outbox += it }
         }
@@ -1460,6 +1468,45 @@ public class JblSession(initial: JblModel) {
         p5Values[g.feature] = value
         readBacks += JblP4Packet.get(listOf(g.feature))
         return listOf(JblP4Packet.set(g.feature to byteArrayOf(value.toByte())))
+    }
+
+    /** Every single gesture on its own (not on JBL's page): one row each, on the AB1562 earbuds with the newer gesture card. */
+    private fun freeGestureRows(): List<Setting> {
+        if (model.airohaGestures != UI4_PAGE || gestureVariant != JblAirohaGesture.AB1562) return emptyList()
+        return FREE_GESTURES.filter { it in airohaGestures }.map { id ->
+            val action = airohaGestures[id] ?: 0
+            val now = if (action in NOISE_CYCLES) FREE_NOISE else FREE_ACTIONS.entries.firstOrNull { it.value == action }?.key ?: TOUCH_OTHER
+            Setting.Choice(FREE_PREFIX + id, now, FREE_ACTIONS.keys.toList())
+        }
+    }
+
+    /** One gesture set to [option]; the write keeps every other gesture as the last read found it. */
+    private fun freeGestureChange(key: String, option: String): List<JblFrame>? {
+        val id = key.removePrefix(FREE_PREFIX).toIntOrNull() ?: return null
+        var action = FREE_ACTIONS[option] ?: return null
+        val variant = gestureVariant ?: return null
+        if (gestureFlow != null || assistantFlow != null || airohaEq?.let { !it.done && !it.failed } == true) return null
+        abandonEqRead()
+        if (option == FREE_NOISE) airohaGestures[id]?.takeIf { it in NOISE_CYCLES }?.let { action = it }
+        val flow = JblAirohaGesture.write(variant, model.form != Form.HEADPHONES, agentRight, airohaGestures, gestureKeyId, listOf(id to action))
+        gestureFlow = flow
+        airohaGestures[id] = action
+        return listOfNotNull(flow.start())
+    }
+
+    /**
+     * Noise control off while only one earbud is in use: once each time the other earbud goes away, so a mode chosen by
+     * hand afterwards stays. No relay destination in the last answer means there is no other earbud.
+     */
+    private fun offWhenSingle() {
+        if (chip != RaceChip.AB1562 || model.form == Form.HEADPHONES || !partnerAsked) return
+        if (partnerDst != null) {
+            singleDone = false
+            return
+        }
+        if (singleDone || !noiseKnown) return
+        singleDone = true
+        if (mode != null) noise(null)?.let { outbox += it }
     }
 
     /** An Airoha model's touch set for one earbud ("left" or "right"), from the page JBL's app gives the model. */
@@ -1708,6 +1755,14 @@ public class JblSession(initial: JblModel) {
         private const val SETTINGS_PAGE = "settings"
         private const val UI4_PAGE = "ui4"
         private const val P5_PREFIX = "jbl_p5_"
+        private const val FREE_PREFIX = "jbl_free_"
+        private const val FREE_NOISE = "ambientSound"
+        private val FREE_GESTURES = listOf(1, 3, 7, 49, 2, 4, 8, 50)
+        private val NOISE_CYCLES = setOf(0x0B, 0x0C, 0x0D, 0x09)
+        private val FREE_ACTIONS = linkedMapOf(
+            "playPause" to 0x08, FREE_NOISE to 0x0B, "nextTrack" to 0x05, "previousTrack" to 0x06, "talkThruOnOff" to 0x04,
+            "volumeUp" to 0x01, "volumeDown" to 0x02, "activateNativeVoiceAssistant" to 0xA1, "none" to 0x00,
+        )
         private const val P5_AMBIENT = "ambientSound"
         // The noise control cycles common_gesture_config.json lists (supportAscList): ANC and Ambient Aware, ANC and off,
         // Ambient Aware and off, all three.
