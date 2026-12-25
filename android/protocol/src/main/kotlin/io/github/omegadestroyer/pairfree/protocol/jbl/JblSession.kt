@@ -1783,7 +1783,7 @@ public class JblSession(initial: JblModel) {
         private const val UI4_PAGE = "ui4"
         private const val P5_PREFIX = "jbl_p5_"
         private const val FREE_PREFIX = "jbl_free_"
-        private const val GESTURE_REPLIES = 16
+        private const val GESTURE_REPLIES = 40
         private const val FREE_NOISE = "ambientSound"
         private val FREE_GESTURES = listOf(1, 3, 7, 49, 2, 4, 8, 50)
         private val NOISE_CYCLES = setOf(0x0B, 0x0C, 0x0D, 0x09)

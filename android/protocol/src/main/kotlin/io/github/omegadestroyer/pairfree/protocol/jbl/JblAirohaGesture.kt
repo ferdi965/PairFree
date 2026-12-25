@@ -137,7 +137,8 @@ internal class JblAirohaGesture private constructor(
     private fun planRead() {
         steps += Step(false, { RacePacket.of(JblRace.AGENT_CHANNEL) }) { p ->
             if (p.status == 0 && p.data.isNotEmpty()) agentRight = p.data[0].toInt() and 0xFF == 1
-            p.status == 0
+            // The Wave Beam 2 (AB1562E) refuses this question (status FF): carry on, taking the agent for the left one.
+            p.status == 0 || ab1562
         }
         val c = chip!!
         if (c == RaceChip.AB1568 && nvdmVersion == null) {
@@ -154,9 +155,14 @@ internal class JblAirohaGesture private constructor(
             val read = { if (ab1562) RacePacket(JblRace.KEYMAP_GET) else RacePacket.nvRead(ownKey, JblRace.GESTURE_READ_LENGTH) }
             steps += Step(relay, read) { p ->
                 val data = if (ab1562) p.payload else p.data
-                gestures += decode(name, data, agentRight, relay, tables)
-                if (variant.keyIdFromRead && data.size >= ENTRY) keyId = data[data.size - ENTRY + 1].toInt() and 0xFF
-                true
+                // Anything but whole entries is not a key map: stop, so no write is built on it.
+                if (ab1562 && data.size % ENTRY != 0) {
+                    false
+                } else {
+                    gestures += decode(name, data, agentRight, relay, tables)
+                    if (variant.keyIdFromRead && data.size >= ENTRY) keyId = data[data.size - ENTRY + 1].toInt() and 0xFF
+                    true
+                }
             }
         }
     }
