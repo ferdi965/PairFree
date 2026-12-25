@@ -137,6 +137,7 @@ public class JblSession(initial: JblModel) {
     private var partnerDst: ByteArray? = null
     private var partnerAsked = false
     private var singleDone = false
+    private var gestureReplies = 0
     private var agentRight = false
 
     /** The reads on opening the channel. */
@@ -1259,6 +1260,14 @@ public class JblSession(initial: JblModel) {
             partnerAsked = true
             // A destination that is new or has changed: the other earbud's battery is read through it at once.
             if (chip == RaceChip.AB1562 && !before.contentEquals(partnerDst)) batteryRelay()?.let { outbox += it }
+            if (chip == RaceChip.AB1562 && model.form != Form.HEADPHONES) {
+                if (before != null && partnerDst == null) partnerLeft()
+                if (before == null && partnerDst != null) retryGestureRead()
+            }
+        }
+        // For the device report: what the earbuds answer while their key maps are read or written.
+        if (gestureFlow != null && gestureReplies < GESTURE_REPLIES) {
+            _replies["race.gesture.${gestureReplies++}.${p.id.toString(16)}.type${p.type.toString(16)}"] = p.payload.copyOf()
         }
         if (p.id == JblRace.RELAY && relayedBattery(p)) return
         // The case's pages as Harman's own `A4` reply, kept apart for the device report (the case's address blanked): which pages the case lists beyond the 17 of the 0081 struct (issue #1).
@@ -1492,6 +1501,24 @@ public class JblSession(initial: JblModel) {
         gestureFlow = flow
         airohaGestures[id] = action
         return listOfNotNull(flow.start())
+    }
+
+    /**
+     * The other earbud is gone: its charge goes too. The agent may have changed with it, so which side is left is asked
+     * again before its charge is shown.
+     */
+    private fun partnerLeft() {
+        state = state.copy(values = state.values - Command.BATTERY_LEFT - Command.BATTERY_RIGHT)
+        outbox += RacePacket.of(JblRace.AGENT_CHANNEL)
+        outbox += RacePacket.of(JblRace.BATTERY, RACE_AGENT)
+    }
+
+    /** The key maps did not come (one earbud was away, or no answer): read them again now that both are there. */
+    private fun retryGestureRead() {
+        if (model.airohaGestures == null || gestureVariant != null) return
+        gestureFlow = null
+        gestureReadDue = true
+        startReads()
     }
 
     /**
@@ -1756,6 +1783,7 @@ public class JblSession(initial: JblModel) {
         private const val UI4_PAGE = "ui4"
         private const val P5_PREFIX = "jbl_p5_"
         private const val FREE_PREFIX = "jbl_free_"
+        private const val GESTURE_REPLIES = 16
         private const val FREE_NOISE = "ambientSound"
         private val FREE_GESTURES = listOf(1, 3, 7, 49, 2, 4, 8, 50)
         private val NOISE_CYCLES = setOf(0x0B, 0x0C, 0x0D, 0x09)
