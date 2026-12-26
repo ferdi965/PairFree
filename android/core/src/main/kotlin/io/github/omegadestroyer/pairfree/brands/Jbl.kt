@@ -2,6 +2,7 @@ package io.github.omegadestroyer.pairfree.brands
 
 import io.github.omegadestroyer.pairfree.bluetooth.Brand
 import io.github.omegadestroyer.pairfree.bluetooth.ControlLink
+import io.github.omegadestroyer.pairfree.bluetooth.EarbudsConnection
 import io.github.omegadestroyer.pairfree.bluetooth.Paired
 import io.github.omegadestroyer.pairfree.eq.BandEqTarget
 import io.github.omegadestroyer.pairfree.eq.EqSource
@@ -30,6 +31,7 @@ import io.github.omegadestroyer.pairfree.protocol.widget.NoiseChoice
 import io.github.omegadestroyer.pairfree.protocol.jbl.JblAdvertRule
 import kotlinx.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
 /** JBL (docs/jbl/PROTOCOL.md). */
@@ -232,6 +234,24 @@ class JblDriver(host: DriverHost, private val device: Paired) : TalkDriver<JblFr
 
     override fun talk(opened: ControlLink): JblTalk? =
         JblSpec.modelOf(device)?.let { JblTalk(it, notifications = opened is GattChannel, mtu = (opened as? GattChannel)?.mtu, clock = ::clock) }
+
+    /** Looks twice, since the earbuds may switch a moment after the phone has left the call. */
+    override fun callEnded() {
+        val talk = talk ?: return
+        host.launch {
+            for (wait in CALL_CHECK_DELAYS_MS) {
+                delay(wait)
+                val read = talk.session.afterCall() ?: return@launch
+                send(talk, read, reads = emptyList())
+            }
+            delay(EarbudsConnection.READ_BACK_MS)
+            talk.session.afterCallDone()
+        }
+    }
+
+    private companion object {
+        val CALL_CHECK_DELAYS_MS = longArrayOf(1_500, 4_000)
+    }
 
     /**
      * JBL's EQ target has its session build the write; its frames go through the talk's queue as the session built

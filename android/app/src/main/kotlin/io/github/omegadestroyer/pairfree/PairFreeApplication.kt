@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -121,6 +122,20 @@ class Hub(private val app: Application) {
         assistant.isEmpty() || assistant.substringBefore('/') == GOOGLE_ASSISTANT
     } catch (_: SecurityException) {
         true
+    }
+
+    private var inCall = false
+
+    init {
+        // Needs no permission: only the phone's audio mode, which a phone or internet call changes.
+        app.getSystemService(AudioManager::class.java).addOnModeChangedListener(app.mainExecutor) { mode ->
+            if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION) {
+                inCall = true
+            } else if (mode == AudioManager.MODE_NORMAL && inCall) {
+                inCall = false
+                connection.callEnded()
+            }
+        }
     }
 
     /** Whether paired earbuds are connected to the phone for sound, for the status notification. */

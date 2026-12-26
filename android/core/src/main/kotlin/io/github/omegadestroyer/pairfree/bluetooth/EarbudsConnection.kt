@@ -317,6 +317,11 @@ class EarbudsConnection(
         driver?.set(command, payload)
     }
 
+    /** A call on the phone has ended; the brand's driver puts back what the call changed. */
+    fun callEnded() {
+        driver?.callEnded()
+    }
+
     /** Sends one EQ write, built by the Sound tab's target for these earbuds, as their brand sends it. */
     fun sendEq(frames: List<ByteArray>) {
         driver?.sendEq(frames)

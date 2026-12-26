@@ -1333,6 +1333,10 @@ public class JblSession(initial: JblModel) {
                     // The filter, then the noise cancelling level in two bytes (`MmiStage_GetAncLevel`); module 7 holds the Ambient Aware level alone (`MmiStage_GetAaLevel`).
                     JblRace.MMI_ANC -> {
                         raceAnc(d.u8(0))
+                        if (callCheck && d.u8(0) == raceFilter(Mode.TALK_THRU)) {
+                            callCheck = false
+                            noise(null)?.let { outbox += it }
+                        }
                         if (d.size >= 3) raceAncLevel = d.u8(1) or (d.u8(2) shl 8)
                     }
                     MMI_AA_LEVEL -> if (d.size >= 2) raceAaLevel = d.u8(0) or (d.u8(1) shl 8)
@@ -1545,6 +1549,23 @@ public class JblSession(initial: JblModel) {
         singleFlow = null
         gestureReadDue = true
         startReads()
+    }
+
+    private var callCheck = false
+
+    /**
+     * A call has ended. The Wave Beam 2 can be left in TalkThru then, so the noise control is read, and TalkThru in the
+     * answer is switched off. The read to send, or null on other earbuds. [afterCallDone] closes the check.
+     */
+    public fun afterCall(): List<JblFrame>? {
+        if (chip != RaceChip.AB1562 || Mode.TALK_THRU !in model.modes) return null
+        callCheck = true
+        return listOf(RacePacket.mmiGet(JblRace.MMI_ANC))
+    }
+
+    /** Later answers no longer switch TalkThru off: one chosen by hand stays. */
+    public fun afterCallDone() {
+        callCheck = false
     }
 
     /**

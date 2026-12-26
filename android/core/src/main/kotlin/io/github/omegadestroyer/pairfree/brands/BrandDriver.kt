@@ -125,6 +125,9 @@ abstract class BrandDriver(protected val host: DriverHost) {
     /** One of the brand's own rows ([DriverHost.settings]). */
     open fun changeSetting(change: SettingChange) = Unit
 
+    /** A phone or internet call on this phone has ended. */
+    open fun callEnded() = Unit
+
     /** What the Sound tab's [EqTarget] built for these earbuds, to go out as the brand sends it. */
     open fun sendEq(frames: List<ByteArray>) = Unit
 
