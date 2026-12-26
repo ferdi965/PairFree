@@ -1285,9 +1285,8 @@ public class JblSession(initial: JblModel) {
         gestureFlow?.let { flow ->
             if (!flow.receive(p) { outbox += it }) return@let
             // The read's own question of which earbud PairFree talks to answers the session's too.
-            if (p.id == JblRace.AGENT_CHANNEL && chip != RaceChip.AB1562) agentRight = flow.agentRight
+            if (p.id == JblRace.AGENT_CHANNEL) agentRight = flow.agentRight
             flow.maps.forEach { (k, v) -> _replies["race.keymap.$k"] = v }
-            if (flow.sideKnown) sideIs(flow.agentRight)
             if (flow === singleFlow) {
                 if (flow.done || flow.failed) {
                     gestureFlow = null
@@ -1302,7 +1301,7 @@ public class JblSession(initial: JblModel) {
                 airohaGestures += flow.gestures
                 gestureVariant = flow.name
                 flow.keyId?.let { gestureKeyId = it }
-                if (flow.sideKnown || chip != RaceChip.AB1562) agentRight = flow.agentRight
+                agentRight = flow.agentRight
             }
             if (flow.done || flow.failed) {
                 gestureFlow = null
@@ -1520,15 +1519,6 @@ public class JblSession(initial: JblModel) {
         restores++
         startSingle(JblAirohaGesture.putBack(relay))
         return true
-    }
-
-    /** The side a key map showed: where it changes, the charges move to the right side. */
-    private fun sideIs(right: Boolean) {
-        if (right == agentRight) return
-        agentRight = right
-        state = state.copy(values = state.values - Command.BATTERY_LEFT - Command.BATTERY_RIGHT)
-        outbox += RacePacket.of(JblRace.BATTERY, RACE_AGENT)
-        batteryRelay()?.let { outbox += it }
     }
 
     private fun startSingle(flow: JblAirohaGesture) {
